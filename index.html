@@ -39,7 +39,7 @@
   .sub { color: var(--muted); margin: 0 0 6px; }
   .status { color: var(--muted); font-size: 0.85rem; margin: 0 0 20px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
-  .totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
+  .totals { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 16px; }
   .totals .card { margin: 0; padding: 12px; }
   .totals small { color: var(--muted); display: block; }
   .totals strong { font-size: 1.25rem; overflow-wrap: anywhere; }
@@ -95,6 +95,7 @@
     <div class="card"><small>Items</small><strong id="tItems">0</strong></div>
     <div class="card"><small>Stock value (at cost)</small><strong id="tValue">0</strong></div>
     <div class="card"><small>Low stock</small><strong id="tLow">0</strong></div>
+    <div class="card"><small>Profit from sales</small><strong id="tProfit">0</strong></div>
   </div>
 
   <div class="card">
@@ -126,6 +127,7 @@
       <option value="damaged">Damaged / gift (stock out)</option>
     </select>
     <input type="number" id="mQty" placeholder="Quantity" min="1" step="1" aria-label="Quantity" required>
+    <input type="number" id="mPrice" placeholder="Selling price per unit" min="0" step="0.01" aria-label="Selling price per unit" hidden>
     <input type="date" id="mDate" aria-label="Date" required>
     <input type="text" id="mNote" placeholder="Note (optional)" aria-label="Note" autocomplete="off">
     <button class="add wide" type="submit">Save movement</button>
@@ -176,7 +178,8 @@
     if (a.error || b.error) { $("status").textContent = "Could not load: " + (a.error || b.error).message; return; }
     docs = [
       ...a.data.map(r => ({ id: r.id, kind: "item", name: r.name, type: r.type, unit: r.unit, cost: Number(r.cost), price: Number(r.price), min: r.min })),
-      ...b.data.map(r => ({ id: r.id, kind: "move", itemId: r.item_id, type: r.type, qty: r.qty, date: r.date, note: r.note }))
+      ...b.data.map(r => ({ id: r.id, kind: "move", itemId: r.item_id, type: r.type, qty: r.qty, date: r.date, note: r.note,
+        unit_price: r.unit_price === null ? null : Number(r.unit_price), unit_cost: r.unit_cost === null ? null : Number(r.unit_cost) }))
     ];
     $("status").textContent = "Saved in Supabase.";
     render();
@@ -215,6 +218,20 @@
   };
   $("logout").onclick = async () => { await db.auth.signOut(); location.reload(); };
 
+  // PROFIT of one sale = quantity x (selling price - cost), using the prices saved on the sale itself
+  const hasPrices = (m) => m.type === "sale" && m.unit_price != null && m.unit_cost != null;
+  const profitOf = (m) => m.qty * (m.unit_price - m.unit_cost);
+
+  // Show the price box only for sales, and fill it with the item's usual price
+  function fillPrice() {
+    const sale = $("mType").value === "sale", item = byId($("mItem").value);
+    $("mPrice").hidden = !sale;
+    $("mPrice").required = sale;
+    $("mPrice").value = sale && item && item.price ? item.price : "";
+  }
+  $("mItem").onchange = fillPrice;
+  $("mType").onchange = fillPrice;
+
   // DRAW the screen from the data
   function render() {
     // Summary cards
@@ -228,6 +245,10 @@
     $("tValue").textContent = money(value);
     $("tLow").textContent = low;
     $("tLow").className = low ? "low" : "";
+
+    const profit = moves().filter(hasPrices).reduce((sum, m) => sum + profitOf(m), 0);
+    $("tProfit").textContent = money(profit);
+    $("tProfit").className = profit < 0 ? "low" : "";
 
     // Stock list
     const ul = $("items");
@@ -265,6 +286,7 @@
     sel.innerHTML = "";
     items().forEach(i => { const o = document.createElement("option"); o.value = i.id; o.textContent = i.name; sel.append(o); });
     if (keep) sel.value = keep;
+    if (!$("mPrice").value) fillPrice();
 
     // Movement history, newest first
     const mu = $("moves");
@@ -275,7 +297,8 @@
       const li = document.createElement("li");
       li.innerHTML = '<div class="info"><b></b><small></small></div><span class="qty"></span>';
       li.querySelector("b").textContent = it ? it.name : "(deleted item)";
-      li.querySelector("small").textContent = LABEL[m.type] + " · " + m.date + (m.note ? " · " + m.note : "");
+      li.querySelector("small").textContent = LABEL[m.type] + " · " + m.date + (m.note ? " · " + m.note : "") +
+        (hasPrices(m) ? " · sold at " + money(m.unit_price) + " · profit " + money(profitOf(m)) : "");
       const q = li.querySelector(".qty");
       q.textContent = (m.type === "purchase" ? "+" : "−") + m.qty;
       q.className = "qty " + (m.type === "purchase" ? "plus" : "minus");
@@ -347,7 +370,12 @@
       $("msg").textContent = "Not enough stock. You only have " + stockOf(itemId) + ".";
       return;
     }
-    addDoc({ id: "move_" + Date.now(), kind: "move", itemId: itemId, type: type, qty: qty, date: $("mDate").value, note: $("mNote").value.trim() });
+    const move = { id: "move_" + Date.now(), kind: "move", itemId: itemId, type: type, qty: qty, date: $("mDate").value, note: $("mNote").value.trim() };
+    if (type === "sale") {
+      move.unit_price = parseFloat($("mPrice").value); // the price of THIS sale
+      move.unit_cost = byId(itemId).cost;              // the cost at the time of the sale
+    }
+    addDoc(move);
     $("mQty").value = ""; $("mNote").value = "";
   };
 
