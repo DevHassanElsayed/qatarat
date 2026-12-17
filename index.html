@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Olive Oil Inventory</title>
+<meta name="claude:search" content="A small inventory manager for a home-based olive oil business. Add products and packaging supplies, record purchases, sales and damaged stock, and see current stock, stock value and low-stock warnings. Data is saved to a private database tied to the account. Similar to a simple stock or warehouse tracker, with light and dark modes.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  /* ===== 1. COLORS ===== */
+  :root {
+    --bg: #f3f1ec; --card: #ffffff; --text: #1d2a33; --muted: #6b7780; --line: #e2ded5;
+    --accent: #5b6b1f; --accent-text: #ffffff; --good: #1f7a4d; --bad: #b3382c;
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #14191d; --card: #1d2429; --text: #e8eaec; --muted: #8e9aa3; --line: #2d373e;
+      --accent: #a9bf4a; --accent-text: #11160a; --good: #5fd39a; --bad: #ef7a6e; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #14191d; --card: #1d2429; --text: #e8eaec; --muted: #8e9aa3; --line: #2d373e;
+    --accent: #a9bf4a; --accent-text: #11160a; --good: #5fd39a; --bad: #ef7a6e; color-scheme: dark;
+  }
+
+  /* ===== 2. LAYOUT ===== */
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; justify-content: center; padding: 40px 16px;
+  }
+  main { width: 100%; max-width: 720px; }
+  h1 { font-size: 2rem; margin: 0 0 4px; letter-spacing: -0.02em; }
+  h2 { font-size: 1.05rem; margin: 0 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 6px; }
+  .status { color: var(--muted); font-size: 0.85rem; margin: 0 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
+  .totals .card { margin: 0; padding: 12px; }
+  .totals small { color: var(--muted); display: block; }
+  .totals strong { font-size: 1.25rem; overflow-wrap: anywhere; }
+
+  form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  form .wide { grid-column: 1 / -1; }
+  input, select, button { font: inherit; }
+  input, select {
+    width: 100%; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+  }
+  .add { background: var(--accent); color: var(--accent-text); border: 0; border-radius: 8px; padding: 11px; font-weight: 600; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .msg { color: var(--bad); font-size: 0.9rem; min-height: 1.2em; margin: 8px 0 0; }
+
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  li:last-child { border-bottom: 0; }
+  .info { flex: 1; min-width: 0; }
+  .info b { display: block; overflow-wrap: anywhere; font-weight: 600; }
+  .info small { color: var(--muted); }
+  .qty { font-weight: 700; font-size: 1.1rem; white-space: nowrap; text-align: right; }
+  .qty small { display: block; color: var(--muted); font-weight: 400; font-size: 0.8rem; }
+  .low { color: var(--bad); }
+  .badge { background: var(--bad); color: #fff; font-size: 0.7rem; padding: 2px 7px; border-radius: 99px; margin-left: 6px; vertical-align: middle; }
+  .plus { color: var(--good); } .minus { color: var(--bad); }
+  .del { background: none; border: 0; color: var(--muted); font-size: 1.1rem; cursor: pointer; padding: 4px 8px; }
+  .del:hover { color: var(--bad); }
+  .edit { background: none; border: 1px solid var(--line); border-radius: 8px; color: var(--text); font-size: 0.85rem; cursor: pointer; padding: 4px 10px; }
+  .cancel { background: none; border: 1px solid var(--line); border-radius: 8px; color: var(--text); padding: 10px; cursor: pointer; }
+  .empty { color: var(--muted); text-align: center; padding: 12px 0; }
+  @media (max-width: 480px) { .totals strong { font-size: 1rem; } }
+</style>
+</head>
+<body>
+<main id="login" class="card" hidden>
+  <h2>Log in</h2>
+  <form id="loginForm">
+    <input class="wide" type="email" id="email" placeholder="Email" aria-label="Email" required autocomplete="username">
+    <input class="wide" type="password" id="password" placeholder="Password" aria-label="Password" required autocomplete="current-password">
+    <button class="add wide" type="submit">Log in</button>
+  </form>
+  <p class="msg" id="loginMsg"></p>
+</main>
+<main id="app" hidden>
+  <!-- ===== 3. STRUCTURE (HTML) ===== -->
+  <h1>Olive Oil Inventory</h1>
+  <p class="sub">Know what you have, what you sold, and what is running out.</p>
+  <p class="status" id="status">Connecting…</p>
+  <p><button class="edit" type="button" id="logout">Log out</button></p>
+
+  <div class="totals">
+    <div class="card"><small>Items</small><strong id="tItems">0</strong></div>
+    <div class="card"><small>Stock value (at cost)</small><strong id="tValue">0</strong></div>
+    <div class="card"><small>Low stock</small><strong id="tLow">0</strong></div>
+  </div>
+
+  <div class="card">
+    <h2>Stock</h2>
+    <ul id="items"></ul>
+  </div>
+
+  <form class="card" id="itemForm">
+    <div class="wide"><h2 id="itemTitle">Add an item</h2></div>
+    <input class="wide" type="text" id="iName" placeholder="Name (e.g. Olive oil 1L, Stickers, Bags)" aria-label="Item name" required autocomplete="off">
+    <select id="iKind" aria-label="Kind">
+      <option value="product">Product (for sale)</option>
+      <option value="supply">Supply (stickers, bags...)</option>
+    </select>
+    <input type="text" id="iUnit" placeholder="Unit (bottle, pcs...)" aria-label="Unit" value="pcs">
+    <input type="number" id="iCost" placeholder="Cost per unit" min="0" step="0.01" aria-label="Cost per unit" required>
+    <input type="number" id="iPrice" placeholder="Selling price (optional)" min="0" step="0.01" aria-label="Selling price">
+    <input class="wide" type="number" id="iMin" placeholder="Warn me when stock is at or below…" min="0" step="1" aria-label="Low stock level" value="5">
+    <button class="add wide" type="submit" id="itemSubmit">Add item</button>
+    <button class="cancel wide" type="button" id="itemCancel" hidden>Cancel</button>
+  </form>
+
+  <form class="card" id="moveForm">
+    <div class="wide"><h2>Record stock movement</h2></div>
+    <select class="wide" id="mItem" aria-label="Item"></select>
+    <select id="mType" aria-label="Movement type">
+      <option value="purchase">Purchase (stock in)</option>
+      <option value="sale">Sale (stock out)</option>
+      <option value="damaged">Damaged / gift (stock out)</option>
+    </select>
+    <input type="number" id="mQty" placeholder="Quantity" min="1" step="1" aria-label="Quantity" required>
+    <input type="date" id="mDate" aria-label="Date" required>
+    <input type="text" id="mNote" placeholder="Note (optional)" aria-label="Note" autocomplete="off">
+    <button class="add wide" type="submit">Save movement</button>
+    <p class="msg wide" id="msg"></p>
+  </form>
+
+  <div class="card">
+    <h2>Movement history</h2>
+    <ul id="moves"></ul>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+<script>
+  // ===== 4. LOGIC (JavaScript) =====
+  const CURRENCY = "EGP "; // your currency
+  const $ = (id) => document.getElementById(id);
+  const LABEL = { purchase: "Purchase", sale: "Sale", damaged: "Damaged / gift" };
+
+  // DATA: one list holding two kinds of documents.
+  //  item: { id, kind:"item", name, type:"product"|"supply", unit, cost, price, min }
+  //  move: { id, kind:"move", itemId, type:"purchase"|"sale"|"damaged", qty, date, note }
+  let docs = [];
+  const items = () => docs.filter(d => d.kind === "item");
+  const moves = () => docs.filter(d => d.kind === "move");
+  const byId = (id) => items().find(i => i.id === id);
+
+  // Current stock = everything bought minus everything sold or lost.
+  // We never store the stock number. We calculate it from the movements.
+  function stockOf(itemId) {
+    let n = 0;
+    moves().forEach(m => { if (m.itemId === itemId) n += (m.type === "purchase" ? m.qty : -m.qty); });
+    return n;
+  }
+  function money(n) { return CURRENCY + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
+  // STORAGE: Supabase (two tables: items and moves)
+  // These two values are safe to keep in the code. Your data is protected by login + Row Level Security.
+  const db = window.supabase.createClient(
+    "https://hqwuswoliifzdgudourg.supabase.co",
+    "sb_publishable_BuVa-4hL1kLjsDL9pOOJPA_ct9RQHrr"
+  );
+
+  // Read everything from the database, then draw the screen
+  async function loadData() {
+    const a = await db.from("items").select("*").order("id");
+    const b = await db.from("moves").select("*").order("id");
+    if (a.error || b.error) { $("status").textContent = "Could not load: " + (a.error || b.error).message; return; }
+    docs = [
+      ...a.data.map(r => ({ id: r.id, kind: "item", name: r.name, type: r.type, unit: r.unit, cost: Number(r.cost), price: Number(r.price), min: r.min })),
+      ...b.data.map(r => ({ id: r.id, kind: "move", itemId: r.item_id, type: r.type, qty: r.qty, date: r.date, note: r.note }))
+    ];
+    $("status").textContent = "Saved in Supabase.";
+    render();
+  }
+
+  // Save one item or movement (adds it, or replaces it if the id exists)
+  async function addDoc(obj) {
+    const { kind, itemId, ...row } = obj;
+    if (kind === "move") row.item_id = itemId; // the database column is called item_id
+    const { error } = await db.from(kind + "s").upsert(row);
+    if (error) { $("status").textContent = "Could not save: " + error.message; return; }
+    await loadData();
+  }
+  async function removeDoc(id) {
+    const table = id.startsWith("item_") ? "items" : "moves";
+    const { error } = await db.from(table).delete().eq("id", id);
+    if (error) { $("status").textContent = "Could not delete: " + error.message; return; }
+    await loadData();
+  }
+
+  // LOGIN: show the app only to a logged-in user
+  function show(loggedIn) { $("login").hidden = loggedIn; $("app").hidden = !loggedIn; }
+  async function start() {
+    const { data } = await db.auth.getSession();
+    show(!!data.session);
+    if (data.session) await loadData();
+  }
+  $("loginForm").onsubmit = async (e) => {
+    e.preventDefault();
+    $("loginMsg").textContent = "";
+    const { error } = await db.auth.signInWithPassword({ email: $("email").value.trim(), password: $("password").value });
+    if (error) { $("loginMsg").textContent = "Could not log in: " + error.message; return; }
+    $("password").value = "";
+    show(true);
+    await loadData();
+  };
+  $("logout").onclick = async () => { await db.auth.signOut(); location.reload(); };
+
+  // DRAW the screen from the data
+  function render() {
+    // Summary cards
+    let value = 0, low = 0;
+    items().forEach(i => {
+      const s = stockOf(i.id);
+      value += s * i.cost;
+      if (s <= i.min) low++;
+    });
+    $("tItems").textContent = items().length;
+    $("tValue").textContent = money(value);
+    $("tLow").textContent = low;
+    $("tLow").className = low ? "low" : "";
+
+    // Stock list
+    const ul = $("items");
+    ul.innerHTML = "";
+    if (!items().length) ul.innerHTML = '<li class="empty">No items yet. Add your first one below.</li>';
+    items().forEach(i => {
+      const s = stockOf(i.id);
+      const li = document.createElement("li");
+      li.innerHTML = '<div class="info"><b></b><small></small></div><div class="qty"><span></span><small></small></div>';
+      const b = li.querySelector("b");
+      b.textContent = i.name;
+      if (s <= i.min) { const t = document.createElement("span"); t.className = "badge"; t.textContent = "LOW"; b.append(t); }
+      li.querySelector(".info small").textContent =
+        (i.type === "supply" ? "Supply" : "Product") + " · cost " + money(i.cost) + (i.price ? " · price " + money(i.price) : "");
+      const q = li.querySelector(".qty span");
+      q.textContent = s + " " + i.unit;
+      if (s <= i.min) q.className = "low";
+      li.querySelector(".qty small").textContent = "value " + money(s * i.cost);
+      const del = document.createElement("button");
+      del.className = "del"; del.textContent = "✕"; del.setAttribute("aria-label", "Delete item");
+      del.onclick = () => {
+        if (moves().some(m => m.itemId === i.id)) { $("msg").textContent = "Can't delete \"" + i.name + "\": it has movements. Delete those first."; return; }
+        if (editingId === i.id) stopEdit();
+        removeDoc(i.id);
+      };
+      const edit = document.createElement("button");
+      edit.className = "edit"; edit.textContent = "Edit"; edit.setAttribute("aria-label", "Edit " + i.name);
+      edit.onclick = () => startEdit(i.id);
+      li.append(edit, del);
+      ul.append(li);
+    });
+
+    // Item dropdown (keep the selection)
+    const sel = $("mItem"), keep = sel.value;
+    sel.innerHTML = "";
+    items().forEach(i => { const o = document.createElement("option"); o.value = i.id; o.textContent = i.name; sel.append(o); });
+    if (keep) sel.value = keep;
+
+    // Movement history, newest first
+    const mu = $("moves");
+    mu.innerHTML = "";
+    if (!moves().length) mu.innerHTML = '<li class="empty">No movements yet.</li>';
+    [...moves()].sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id)).forEach(m => {
+      const it = byId(m.itemId);
+      const li = document.createElement("li");
+      li.innerHTML = '<div class="info"><b></b><small></small></div><span class="qty"></span>';
+      li.querySelector("b").textContent = it ? it.name : "(deleted item)";
+      li.querySelector("small").textContent = LABEL[m.type] + " · " + m.date + (m.note ? " · " + m.note : "");
+      const q = li.querySelector(".qty");
+      q.textContent = (m.type === "purchase" ? "+" : "−") + m.qty;
+      q.className = "qty " + (m.type === "purchase" ? "plus" : "minus");
+      const del = document.createElement("button");
+      del.className = "del"; del.textContent = "✕"; del.setAttribute("aria-label", "Delete movement");
+      del.onclick = () => removeDoc(m.id);
+      li.append(del);
+      mu.append(li);
+    });
+  }
+
+  // EDIT an item: the same form is used for adding and editing.
+  let editingId = null; // null means we are adding a new item
+
+  function startEdit(id) {
+    const i = byId(id);
+    if (!i) return;
+    editingId = id;
+    $("iName").value = i.name; $("iKind").value = i.type; $("iUnit").value = i.unit;
+    $("iCost").value = i.cost; $("iPrice").value = i.price || ""; $("iMin").value = i.min;
+    $("iKind").disabled = true; $("iUnit").disabled = true;
+    $("itemTitle").textContent = "Edit item";
+    $("itemSubmit").textContent = "Save changes";
+    $("itemCancel").hidden = false;
+    $("itemForm").scrollIntoView({ block: "center" });
+    $("iName").focus({ preventScroll: true });
+  }
+
+  function stopEdit() {
+    editingId = null;
+    $("itemForm").reset();
+    $("iKind").disabled = false; $("iUnit").disabled = false;
+    $("itemTitle").textContent = "Add an item";
+    $("itemSubmit").textContent = "Add item";
+    $("itemCancel").hidden = true;
+  }
+  $("itemCancel").onclick = stopEdit;
+
+  // ADD or SAVE an item
+  $("itemForm").onsubmit = (e) => {
+    e.preventDefault();
+    const name = $("iName").value.trim();
+    const cost = parseFloat($("iCost").value);
+    if (!name || !(cost >= 0)) return;
+    if (editingId) {
+      const old = byId(editingId);
+      // copy the old item, then overwrite only the fields you can edit
+      if (old) addDoc({ ...old, name: name, cost: cost,
+        price: parseFloat($("iPrice").value) || 0, min: parseInt($("iMin").value, 10) || 0 });
+      stopEdit();
+      return;
+    }
+    addDoc({
+      id: "item_" + Date.now(), kind: "item", name: name, type: $("iKind").value,
+      unit: $("iUnit").value.trim() || "pcs", cost: cost,
+      price: parseFloat($("iPrice").value) || 0, min: parseInt($("iMin").value, 10) || 0
+    });
+    $("iName").value = ""; $("iCost").value = ""; $("iPrice").value = "";
+  };
+
+  // ADD a movement (business rule: you can't take out more than you have)
+  $("moveForm").onsubmit = (e) => {
+    e.preventDefault();
+    const itemId = $("mItem").value, type = $("mType").value, qty = parseInt($("mQty").value, 10);
+    $("msg").textContent = "";
+    if (!itemId) { $("msg").textContent = "Add an item first."; return; }
+    if (!(qty > 0)) return;
+    if (type !== "purchase" && qty > stockOf(itemId)) {
+      $("msg").textContent = "Not enough stock. You only have " + stockOf(itemId) + ".";
+      return;
+    }
+    addDoc({ id: "move_" + Date.now(), kind: "move", itemId: itemId, type: type, qty: qty, date: $("mDate").value, note: $("mNote").value.trim() });
+    $("mQty").value = ""; $("mNote").value = "";
+  };
+
+  // START
+  $("mDate").value = new Date().toISOString().slice(0, 10);
+  start();
+</script>
+</body>
+</html>
