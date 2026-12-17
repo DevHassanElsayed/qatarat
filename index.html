@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <title>Olive Oil Inventory</title>
-<meta name="claude:search" content="A small inventory manager for a home-based olive oil business. Add products and packaging supplies, record purchases, sales, damaged stock and business expenses, keep customers and send them WhatsApp messages, and see net profit, current stock, stock value and low-stock warnings. Data is saved to a private database tied to the account. Similar to a simple stock or warehouse tracker, with light and dark modes.">
+<meta name="claude:search" content="A small inventory manager for a home-based olive oil business. Add products and packaging supplies, record purchases, sales, damaged stock and business expenses, keep customers and send them WhatsApp messages, receive online orders, and see net profit, current stock, stock value and low-stock warnings. Data is saved to a private database tied to the account. Similar to a simple stock or warehouse tracker, with light and dark modes.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -101,6 +101,12 @@
     <div class="card"><small>Profit from sales</small><strong id="tProfit">0</strong></div>
     <div class="card"><small>Expenses</small><strong id="tExpenses">0</strong></div>
     <div class="card"><small>Net profit</small><strong id="tNet">0</strong></div>
+  </div>
+
+  <div class="card">
+    <h2>New orders</h2>
+    <p class="msg" id="oMsg"></p>
+    <ul id="orders" style="margin-top:8px"></ul>
   </div>
 
   <div class="card">
@@ -267,6 +273,7 @@
     ];
     $("status").textContent = "Saved in Supabase.";
     render();
+    await loadOrders();
   }
 
   // Save one item or movement (adds it, or replaces it if the id exists)
@@ -690,6 +697,75 @@
     $("cMsg").textContent = "";
     stopCustomerEdit();
   };
+
+  // ONLINE ORDERS from order.html. A size is linked to the product with the same selling price.
+  const SIZES = { "1L": ["1 لتر", 550], "500": ["نص لتر", 280], "250": ["ربع لتر", 150],
+    p4: ["عرض 4 لتر + ربع هدية", 2200], p6: ["نص كرتونة + ربع هدية", 3200], p12: ["كرتونة 12 لتر", 6000] };
+  const OFFERS = { p4: { bottles: 4, gift: true }, p6: { bottles: 6, gift: true }, p12: { bottles: 12, gift: false } };
+
+  async function loadOrders() {
+    const { data, error } = await db.from("orders").select("*").eq("status", "new").order("created_at");
+    const ul = $("orders");
+    ul.innerHTML = "";
+    if (error) { $("oMsg").textContent = "Could not load orders: " + error.message; return; }
+    if (!data.length) ul.innerHTML = '<li class="empty">No new orders.</li>';
+    data.forEach(o => {
+      // the order comes from a public page, so keep only valid lines
+      const lines = (Array.isArray(o.items) ? o.items : []).filter(l => SIZES[l?.size] && Number.isInteger(l.qty) && l.qty > 0 && l.qty <= 50);
+      const total = lines.reduce((sum, l) => sum + l.qty * SIZES[l.size][1], 0);
+      const li = document.createElement("li");
+      li.style.flexWrap = "wrap";
+      li.innerHTML = '<div class="info" style="flex-basis:100%"><b></b><small dir="auto"></small></div>';
+      li.querySelector("b").textContent = o.name + " · " + money(total);
+      li.querySelector("small").textContent = [lines.map(l => SIZES[l.size][0] + " × " + l.qty).join("، "), o.phone, o.city, o.address, o.note].filter(Boolean).join(" · ");
+      const button = (label, action) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "edit"; b.textContent = label; b.onclick = action; li.append(b);
+      };
+      button("WhatsApp", () => window.open("https://wa.me/" + waNumber(o.phone) + "?text=" +
+        encodeURIComponent("أهلاً " + o.name + "، استلمنا طلبك من قطرات الذهب بإجمالي " + total + " جنيه. نأكد العنوان وميعاد التوصيل؟"), "_blank", "noopener"));
+      button("Delivered & paid", () => recordOrder(o, lines));
+      button("Cancel order", () => { if (confirm("Cancel this order?")) setStatus(o.id, "cancelled"); });
+      ul.append(li);
+    });
+  }
+
+  async function setStatus(id, status) {
+    const { error } = await db.from("orders").update({ status }).eq("id", id);
+    $("oMsg").textContent = error ? "Not saved: " + error.message : "";
+    await loadOrders();
+  }
+
+  async function recordOrder(o, lines) {
+    // an offer becomes its 1L bottles, plus the free 250ml at price 0
+    const parts = lines.flatMap(l => {
+      const offer = OFFERS[l.size];
+      if (!offer) return [{ size: l.size, qty: l.qty, price: SIZES[l.size][1] }];
+      const bottles = [{ size: "1L", qty: offer.bottles * l.qty, price: SIZES[l.size][1] / offer.bottles }];
+      if (offer.gift) bottles.push({ size: "250", qty: l.qty, price: 0 });
+      return bottles;
+    });
+    const rows = [], need = {}, stamp = Date.parse(o.created_at); // same ids on a retry, so no double sales
+    for (const [n, p] of parts.entries()) {
+      const id = "move_" + stamp + "_" + n, [label, usual] = SIZES[p.size];
+      const found = items().filter(i => i.type === "product" && i.price === usual);
+      if (found.length !== 1) { $("oMsg").textContent = "Set the selling price " + usual + " on exactly one product (" + label + ")."; return; }
+      const item = found[0];
+      if (!moves().some(m => m.id === id)) need[item.id] = (need[item.id] || 0) + p.qty;
+      if ((need[item.id] || 0) > stockOf(item.id)) { $("oMsg").textContent = "Not enough stock of " + item.name + "."; return; }
+      rows.push({ id, item_id: item.id, type: "sale", qty: p.qty, date: new Date().toISOString().slice(0, 10), note: p.price ? "Online order" : "Online order (gift)", unit_price: p.price, unit_cost: item.cost });
+    }
+    if (!rows.length || !confirm("Record this order as delivered and paid?")) return;
+    let customer = customers().find(c => waNumber(c.phone) === waNumber(o.phone));
+    if (!customer) {
+      customer = { id: "cust_" + stamp, kind: "customer", name: o.name, phone: o.phone, area: o.city, note: o.address, consent: o.consent === true };
+      if (!await addDoc(customer)) return;
+    }
+    const { error } = await db.from("moves").upsert(rows.map(r => ({ ...r, customer_id: customer.id })));
+    if (error) { $("oMsg").textContent = "Not saved: " + error.message; return; }
+    await setStatus(o.id, "done");
+    await loadData();
+  }
 
   // START
   $("mDate").value = $("eDate").value = new Date().toISOString().slice(0, 10);
