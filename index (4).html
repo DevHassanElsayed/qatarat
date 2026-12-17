@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Olive Oil Inventory</title>
+<meta name="claude:search" content="A small inventory manager for a home-based olive oil business. Add products and packaging supplies, record purchases, sales, damaged stock and business expenses, keep customers and send them WhatsApp messages, and see net profit, current stock, stock value and low-stock warnings. Data is saved to a private database tied to the account. Similar to a simple stock or warehouse tracker, with light and dark modes.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  /* ===== 1. COLORS ===== */
+  :root {
+    --bg: #f3f1ec; --card: #ffffff; --text: #1d2a33; --muted: #6b7780; --line: #e2ded5;
+    --accent: #5b6b1f; --accent-text: #ffffff; --good: #1f7a4d; --bad: #b3382c;
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #14191d; --card: #1d2429; --text: #e8eaec; --muted: #8e9aa3; --line: #2d373e;
+      --accent: #a9bf4a; --accent-text: #11160a; --good: #5fd39a; --bad: #ef7a6e; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #14191d; --card: #1d2429; --text: #e8eaec; --muted: #8e9aa3; --line: #2d373e;
+    --accent: #a9bf4a; --accent-text: #11160a; --good: #5fd39a; --bad: #ef7a6e; color-scheme: dark;
+  }
+
+  /* ===== 2. LAYOUT ===== */
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; justify-content: center; padding: 40px 16px;
+  }
+  main { width: 100%; max-width: 720px; }
+  h1 { font-size: 2rem; margin: 0 0 4px; letter-spacing: -0.02em; }
+  h2 { font-size: 1.05rem; margin: 0 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 6px; }
+  .status { color: var(--muted); font-size: 0.85rem; margin: 0 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .totals { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 16px; }
+  .totals .card { margin: 0; padding: 12px; }
+  .totals small { color: var(--muted); display: block; }
+  .totals strong { font-size: 1.25rem; overflow-wrap: anywhere; }
+
+  form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  form .wide { grid-column: 1 / -1; }
+  input, select, button, textarea { font: inherit; }
+  textarea { width: 100%; min-height: 84px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  #cList li { flex-wrap: wrap; }
+  #cList .info { flex-basis: 220px; }
+  input, select {
+    width: 100%; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+  }
+  .add { background: var(--accent); color: var(--accent-text); border: 0; border-radius: 8px; padding: 11px; font-weight: 600; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .msg { color: var(--bad); font-size: 0.9rem; min-height: 1.2em; margin: 8px 0 0; }
+
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  li:last-child { border-bottom: 0; }
+  .info { flex: 1; min-width: 0; }
+  .info b { display: block; overflow-wrap: anywhere; font-weight: 600; }
+  .info small { color: var(--muted); }
+  .qty { font-weight: 700; font-size: 1.1rem; white-space: nowrap; text-align: right; }
+  .qty small { display: block; color: var(--muted); font-weight: 400; font-size: 0.8rem; }
+  .low { color: var(--bad); }
+  .badge { background: var(--bad); color: #fff; font-size: 0.7rem; padding: 2px 7px; border-radius: 99px; margin-left: 6px; vertical-align: middle; }
+  .plus { color: var(--good); } .minus { color: var(--bad); }
+  .del { background: none; border: 0; color: var(--muted); font-size: 1.1rem; cursor: pointer; padding: 4px 8px; }
+  .del:hover { color: var(--bad); }
+  .edit { background: none; border: 1px solid var(--line); border-radius: 8px; color: var(--text); font-size: 0.85rem; cursor: pointer; padding: 4px 10px; }
+  .cancel { background: none; border: 1px solid var(--line); border-radius: 8px; color: var(--text); padding: 10px; cursor: pointer; }
+  .empty { color: var(--muted); text-align: center; padding: 12px 0; }
+  @media (max-width: 480px) { .totals strong { font-size: 1rem; } }
+</style>
+</head>
+<body>
+<main id="login" class="card" hidden>
+  <h2>Log in</h2>
+  <form id="loginForm">
+    <input class="wide" type="email" id="email" placeholder="Email" aria-label="Email" required autocomplete="username">
+    <input class="wide" type="password" id="password" placeholder="Password" aria-label="Password" required autocomplete="current-password">
+    <button class="add wide" type="submit">Log in</button>
+  </form>
+  <p class="msg" id="loginMsg"></p>
+</main>
+<main id="app" hidden>
+  <!-- ===== 3. STRUCTURE (HTML) ===== -->
+  <h1>Olive Oil Inventory</h1>
+  <p class="sub">Know what you have, what you sold, and what is running out.</p>
+  <p class="status" id="status">Connecting…</p>
+  <p><button class="edit" type="button" id="logout">Log out</button></p>
+
+  <div class="totals">
+    <div class="card"><small>Items</small><strong id="tItems">0</strong></div>
+    <div class="card"><small>Stock value (at cost)</small><strong id="tValue">0</strong></div>
+    <div class="card"><small>Low stock</small><strong id="tLow">0</strong></div>
+    <div class="card"><small>Profit from sales</small><strong id="tProfit">0</strong></div>
+    <div class="card"><small>Expenses</small><strong id="tExpenses">0</strong></div>
+    <div class="card"><small>Net profit</small><strong id="tNet">0</strong></div>
+  </div>
+
+  <div class="card">
+    <h2>Monthly report</h2>
+    <input type="month" id="rMonth" aria-label="Report month">
+    <ul>
+      <li><span class="info">Sales</span><span class="qty" id="rSales"></span></li>
+      <li><span class="info">Cost of goods sold</span><span class="qty" id="rCost"></span></li>
+      <li><span class="info">Expenses</span><span class="qty" id="rSpent"></span></li>
+      <li><b class="info">Net profit</b><span class="qty" id="rNet"></span></li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Stock</h2>
+    <ul id="items"></ul>
+  </div>
+
+  <form class="card" id="itemForm">
+    <div class="wide"><h2 id="itemTitle">Add an item</h2></div>
+    <input class="wide" type="text" id="iName" placeholder="Name (e.g. Olive oil 1L, Stickers, Bags)" aria-label="Item name" required autocomplete="off">
+    <select id="iKind" aria-label="Kind">
+      <option value="product">Product (for sale)</option>
+      <option value="supply">Supply (stickers, bags...)</option>
+    </select>
+    <input type="text" id="iUnit" placeholder="Unit (bottle, pcs...)" aria-label="Unit" value="pcs">
+    <input type="number" id="iCost" placeholder="Cost per unit" min="0" step="0.01" aria-label="Cost per unit" required>
+    <input type="number" id="iPrice" placeholder="Selling price (optional)" min="0" step="0.01" aria-label="Selling price">
+    <input class="wide" type="number" id="iMin" placeholder="Warn me when stock is at or below…" min="0" step="1" aria-label="Low stock level" value="5">
+    <button class="add wide" type="submit" id="itemSubmit">Add item</button>
+    <button class="cancel wide" type="button" id="itemCancel" hidden>Cancel</button>
+  </form>
+
+  <form class="card" id="moveForm">
+    <div class="wide"><h2>Record stock movement</h2></div>
+    <select class="wide" id="mItem" aria-label="Item"></select>
+    <select id="mType" aria-label="Movement type">
+      <option value="purchase">Purchase (stock in)</option>
+      <option value="sale">Sale (stock out)</option>
+      <option value="damaged">Damaged / gift (stock out)</option>
+    </select>
+    <input type="number" id="mQty" placeholder="Quantity" min="1" step="1" aria-label="Quantity">
+    <input type="number" id="mPrice" placeholder="Selling price per unit" min="0" step="0.01" aria-label="Selling price per unit" hidden>
+    <select id="mCustomer" aria-label="Customer" hidden></select>
+    <select id="mPaid" aria-label="Payment" hidden>
+      <option value="yes">Paid</option>
+      <option value="no">Not paid yet (credit)</option>
+    </select>
+    <input type="date" id="mDate" aria-label="Date" required>
+    <input type="text" id="mNote" placeholder="Note (optional)" aria-label="Note" autocomplete="off">
+    <button class="cancel wide" type="button" id="mAdd">+ Add another item</button>
+    <ul class="wide" id="cart"></ul>
+    <button class="add wide" type="submit" id="mSave">Save movement</button>
+    <p class="msg wide" id="msg"></p>
+  </form>
+
+  <form class="card" id="expenseForm">
+    <div class="wide"><h2>Add an expense</h2></div>
+    <select id="eCategory" aria-label="Expense category">
+      <option>Marketing</option>
+      <option>Advertising</option>
+    </select>
+    <input type="number" id="eAmount" placeholder="Amount" min="0.01" step="0.01" aria-label="Amount" required>
+    <input type="date" id="eDate" aria-label="Expense date" required>
+    <input type="text" id="eNote" placeholder="Note (optional)" aria-label="Expense note" autocomplete="off">
+    <button class="add wide" type="submit">Save expense</button>
+    <p class="msg wide" id="eMsg"></p>
+  </form>
+
+  <div class="card">
+    <h2>Expenses</h2>
+    <ul id="expenses"></ul>
+  </div>
+
+  <form class="card" id="customerForm">
+    <div class="wide"><h2 id="customerTitle">Add a customer</h2></div>
+    <input type="text" id="cName" placeholder="Name" aria-label="Customer name" required autocomplete="off">
+    <input type="tel" id="cPhone" placeholder="WhatsApp number (01…)" aria-label="WhatsApp number" required autocomplete="off">
+    <input type="text" id="cArea" placeholder="Area (optional)" aria-label="Area" autocomplete="off">
+    <input type="text" id="cNote" placeholder="Note (e.g. prefers 1L)" aria-label="Customer note" autocomplete="off">
+    <select class="wide" id="cConsent" aria-label="Offers">
+      <option value="no">Has not agreed to receive offers</option>
+      <option value="yes">Agreed to receive offers</option>
+    </select>
+    <button class="add wide" type="submit" id="customerSubmit">Add customer</button>
+    <button class="cancel wide" type="button" id="customerCancel" hidden>Cancel</button>
+    <p class="msg wide" id="cMsg"></p>
+  </form>
+
+  <div class="card">
+    <h2>Customers</h2>
+    <form id="messageForm" onsubmit="return false">
+      <input type="search" id="cSearch" placeholder="Search name, number or area" aria-label="Search customers">
+      <select id="cFilter" aria-label="Show">
+        <option value="all">All customers</option>
+        <option value="owes">Owe me money</option>
+        <option value="quiet">No purchase for 45 days</option>
+        <option value="best">Best customers first</option>
+      </select>
+      <select class="wide" id="wType" aria-label="Message type">
+        <option value="follow">Follow-up message</option>
+        <option value="pay">Payment reminder</option>
+        <option value="offer">Offer</option>
+      </select>
+      <textarea class="wide" id="wText" dir="auto" aria-label="Message text"></textarea>
+    </form>
+    <ul id="cList"></ul>
+  </div>
+
+  <div class="card">
+    <h2>Movement history</h2>
+    <ul id="moves"></ul>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+<script>
+  // ===== 4. LOGIC (JavaScript) =====
+  const CURRENCY = "EGP "; // your currency
+  const $ = (id) => document.getElementById(id);
+  const LABEL = { purchase: "Purchase", sale: "Sale", damaged: "Damaged / gift" };
+
+  // DATA: one list holding two kinds of documents.
+  //  item: { id, kind:"item", name, type:"product"|"supply", unit, cost, price, min }
+  //  move: { id, kind:"move", itemId, type:"purchase"|"sale"|"damaged", qty, date, note }
+  let docs = [];
+  const items = () => docs.filter(d => d.kind === "item");
+  const moves = () => docs.filter(d => d.kind === "move");
+  const expenses = () => docs.filter(d => d.kind === "expense");
+  const customers = () => docs.filter(d => d.kind === "customer");
+  const byId = (id) => items().find(i => i.id === id);
+
+  // Current stock = everything bought minus everything sold or lost.
+  // We never store the stock number. We calculate it from the movements.
+  function stockOf(itemId) {
+    let n = 0;
+    moves().forEach(m => { if (m.itemId === itemId) n += (m.type === "purchase" ? m.qty : -m.qty); });
+    return n;
+  }
+  function money(n) { return CURRENCY + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
+  // STORAGE: Supabase (four tables: items, moves, expenses and customers)
+  // These two values are safe to keep in the code. Your data is protected by login + Row Level Security.
+  const db = window.supabase.createClient(
+    "https://hqwuswoliifzdgudourg.supabase.co",
+    "sb_publishable_BuVa-4hL1kLjsDL9pOOJPA_ct9RQHrr"
+  );
+
+  // Read everything from the database, then draw the screen
+  async function loadData() {
+    const a = await db.from("items").select("*").order("id");
+    const b = await db.from("moves").select("*").order("id");
+    if (a.error || b.error) { $("status").textContent = "Could not load: " + (a.error || b.error).message; return; }
+    const c = await db.from("expenses").select("*").order("id");
+    $("eMsg").textContent = c.error ? "Could not load expenses: " + c.error.message : "";
+    const d = await db.from("customers").select("*").order("name");
+    $("cMsg").textContent = d.error ? "Could not load customers: " + d.error.message : "";
+    docs = [
+      ...(d.data || []).map(r => ({ id: r.id, kind: "customer", name: r.name, phone: r.phone, area: r.area, note: r.note, consent: r.consent })),
+      ...(c.data || []).map(r => ({ id: r.id, kind: "expense", category: r.category, amount: Number(r.amount), date: r.date, note: r.note })),
+      ...a.data.map(r => ({ id: r.id, kind: "item", name: r.name, type: r.type, unit: r.unit, cost: Number(r.cost), price: Number(r.price), min: r.min })),
+      ...b.data.map(r => ({ id: r.id, kind: "move", itemId: r.item_id, type: r.type, qty: r.qty, date: r.date, note: r.note, customer_id: r.customer_id || null, paid: r.paid !== false,
+        unit_price: r.unit_price === null ? null : Number(r.unit_price), unit_cost: r.unit_cost === null ? null : Number(r.unit_cost) }))
+    ];
+    $("status").textContent = "Saved in Supabase.";
+    render();
+  }
+
+  // Save one item or movement (adds it, or replaces it if the id exists)
+  async function addDoc(obj) {
+    const { kind, itemId, ...row } = obj;
+    if (kind === "move") row.item_id = itemId; // the database column is called item_id
+    const { error } = await db.from(kind + "s").upsert(row);
+    if (error) { $("status").textContent = "Could not save: " + error.message; return false; }
+    await loadData();
+    return true;
+  }
+  async function removeDoc(id) {
+    const table = id.startsWith("item_") ? "items" : id.startsWith("expense_") ? "expenses" : id.startsWith("cust_") ? "customers" : "moves";
+    const { error } = await db.from(table).delete().eq("id", id);
+    if (error) { $("status").textContent = "Could not delete: " + error.message; return; }
+    await loadData();
+  }
+
+  // LOGIN: show the app only to a logged-in user
+  function show(loggedIn) { $("login").hidden = loggedIn; $("app").hidden = !loggedIn; }
+  async function start() {
+    const { data } = await db.auth.getSession();
+    show(!!data.session);
+    if (data.session) await loadData();
+  }
+  $("loginForm").onsubmit = async (e) => {
+    e.preventDefault();
+    $("loginMsg").textContent = "";
+    const { error } = await db.auth.signInWithPassword({ email: $("email").value.trim(), password: $("password").value });
+    if (error) { $("loginMsg").textContent = "Could not log in: " + error.message; return; }
+    $("password").value = "";
+    show(true);
+    await loadData();
+  };
+  $("logout").onclick = async () => { await db.auth.signOut(); location.reload(); };
+
+  // PROFIT of one sale = quantity x (selling price - cost), using the prices saved on the sale itself
+  const hasPrices = (m) => m.type === "sale" && m.unit_price != null && m.unit_cost != null;
+  const profitOf = (m) => m.qty * (m.unit_price - m.unit_cost);
+
+  // Show the price box only for sales, and fill it with the item's usual price
+  function fillPrice() {
+    const sale = $("mType").value === "sale", item = byId($("mItem").value);
+    $("mPrice").hidden = !sale;
+    $("mCustomer").hidden = $("mPaid").hidden = !sale;
+    $("mPrice").value = sale && item && item.price ? item.price : "";
+  }
+  $("mItem").onchange = fillPrice;
+  $("mType").onchange = fillPrice;
+
+  // how many saved lines belong to the same order as this one
+  const orderKey = (m) => m.id.split("_").slice(0, 2).join("_");
+  const orderSize = (m) => moves().filter(x => orderKey(x) === orderKey(m)).length;
+
+  // DRAW the screen from the data
+  function render() {
+    // Summary cards
+    let value = 0, low = 0;
+    items().forEach(i => {
+      const s = stockOf(i.id);
+      value += s * i.cost;
+      if (s <= i.min) low++;
+    });
+    $("tItems").textContent = items().length;
+    $("tValue").textContent = money(value);
+    $("tLow").textContent = low;
+    $("tLow").className = low ? "low" : "";
+
+    const profit = moves().filter(hasPrices).reduce((sum, m) => sum + profitOf(m), 0);
+    $("tProfit").textContent = money(profit);
+    $("tProfit").className = profit < 0 ? "low" : "";
+
+    // Expenses and net profit
+    // Buying stickers, bags and other supplies counts as an expense automatically
+    const supplyRows = moves().filter(m => m.type === "purchase" && byId(m.itemId)?.type === "supply").map(m => {
+      const it = byId(m.itemId);
+      return { id: m.id, category: it.name, amount: m.qty * (m.unit_cost ?? it.cost), date: m.date, note: m.note, auto: true };
+    });
+    const allSpent = [...expenses(), ...supplyRows];
+    const spent = allSpent.reduce((sum, x) => sum + x.amount, 0);
+    $("tExpenses").textContent = money(spent);
+    $("tNet").textContent = money(profit - spent);
+    $("tNet").className = profit - spent < 0 ? "low" : "";
+
+    const eu = $("expenses");
+    eu.innerHTML = "";
+    if (!allSpent.length) eu.innerHTML = '<li class="empty">No expenses yet. Add your first one above.</li>';
+    allSpent.sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id)).forEach(x => {
+      const li = document.createElement("li");
+      li.innerHTML = '<div class="info"><b></b><small></small></div><span class="qty minus"></span>';
+      li.querySelector("b").textContent = x.category;
+      li.querySelector("small").textContent = x.date + (x.note ? " · " + x.note : "") + (x.auto ? " · from stock purchase" : "");
+      li.querySelector(".qty").textContent = money(x.amount);
+      const del = document.createElement("button");
+      del.className = "del"; del.textContent = "✕"; del.setAttribute("aria-label", "Delete expense");
+      del.onclick = () => removeDoc(x.id);
+      if (!x.auto) li.append(del); // supply purchases are deleted from the movement history
+      eu.append(li);
+    });
+
+    // Monthly report: only what is dated inside the chosen month
+    const inMonth = (d) => d.date.startsWith($("rMonth").value);
+    const sold = moves().filter(m => hasPrices(m) && inMonth(m));
+    const sales = sold.reduce((sum, m) => sum + m.qty * m.unit_price, 0);
+    const goods = sold.reduce((sum, m) => sum + m.qty * m.unit_cost, 0);
+    const monthSpent = allSpent.filter(inMonth).reduce((sum, x) => sum + x.amount, 0);
+    const net = sales - goods - monthSpent;
+    $("rSales").textContent = money(sales);
+    $("rCost").textContent = money(goods);
+    $("rSpent").textContent = money(monthSpent);
+    $("rNet").textContent = money(net);
+    $("rNet").className = "qty " + (net < 0 ? "minus" : "plus");
+
+    // Customer dropdown (keep the selection) and customer list
+    const cs = $("mCustomer"), chosen = cs.value;
+    cs.innerHTML = "";
+    cs.add(new Option("No customer", ""));
+    customers().forEach(c => cs.add(new Option(c.name, c.id)));
+    cs.value = chosen;
+    renderCustomers();
+
+    // Stock list
+    const ul = $("items");
+    ul.innerHTML = "";
+    if (!items().length) ul.innerHTML = '<li class="empty">No items yet. Add your first one below.</li>';
+    items().forEach(i => {
+      const s = stockOf(i.id);
+      const li = document.createElement("li");
+      li.innerHTML = '<div class="info"><b></b><small></small></div><div class="qty"><span></span><small></small></div>';
+      const b = li.querySelector("b");
+      b.textContent = i.name;
+      if (s <= i.min) { const t = document.createElement("span"); t.className = "badge"; t.textContent = "LOW"; b.append(t); }
+      li.querySelector(".info small").textContent =
+        (i.type === "supply" ? "Supply" : "Product") + " · cost " + money(i.cost) + (i.price ? " · price " + money(i.price) : "");
+      const q = li.querySelector(".qty span");
+      q.textContent = s + " " + i.unit;
+      if (s <= i.min) q.className = "low";
+      li.querySelector(".qty small").textContent = "value " + money(s * i.cost);
+      const del = document.createElement("button");
+      del.className = "del"; del.textContent = "✕"; del.setAttribute("aria-label", "Delete item");
+      del.onclick = () => {
+        if (moves().some(m => m.itemId === i.id)) { $("msg").textContent = "Can't delete \"" + i.name + "\": it has movements. Delete those first."; return; }
+        if (editingId === i.id) stopEdit();
+        removeDoc(i.id);
+      };
+      const edit = document.createElement("button");
+      edit.className = "edit"; edit.textContent = "Edit"; edit.setAttribute("aria-label", "Edit " + i.name);
+      edit.onclick = () => startEdit(i.id);
+      li.append(edit, del);
+      ul.append(li);
+    });
+
+    // Item dropdown (keep the selection)
+    const sel = $("mItem"), keep = sel.value;
+    sel.innerHTML = "";
+    items().forEach(i => { const o = document.createElement("option"); o.value = i.id; o.textContent = i.name; sel.append(o); });
+    if (keep) sel.value = keep;
+    if (!$("mPrice").value) fillPrice();
+
+    // Movement history, newest first
+    const mu = $("moves");
+    mu.innerHTML = "";
+    if (!moves().length) mu.innerHTML = '<li class="empty">No movements yet.</li>';
+    [...moves()].sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id)).forEach(m => {
+      const it = byId(m.itemId);
+      const li = document.createElement("li");
+      li.innerHTML = '<div class="info"><b></b><small></small></div><span class="qty"></span>';
+      li.querySelector("b").textContent = it ? it.name : "(deleted item)";
+      li.querySelector("small").textContent = LABEL[m.type] + " · " + m.date + (m.note ? " · " + m.note : "") +
+        (hasPrices(m) ? " · sold at " + money(m.unit_price) + " · profit " + money(profitOf(m)) : "") +
+        (m.customer_id ? " · " + (customers().find(c => c.id === m.customer_id)?.name || "") : "") +
+        (m.type === "sale" && !m.paid ? " · NOT PAID" : "") +
+        (orderSize(m) > 1 ? " · order of " + orderSize(m) + " items" : "");
+      const q = li.querySelector(".qty");
+      q.textContent = (m.type === "purchase" ? "+" : "−") + m.qty;
+      q.className = "qty " + (m.type === "purchase" ? "plus" : "minus");
+      const del = document.createElement("button");
+      del.className = "del"; del.textContent = "✕"; del.setAttribute("aria-label", "Delete movement");
+      del.onclick = () => removeDoc(m.id);
+      li.append(del);
+      mu.append(li);
+    });
+  }
+
+  // EDIT an item: the same form is used for adding and editing.
+  let editingId = null; // null means we are adding a new item
+
+  function startEdit(id) {
+    const i = byId(id);
+    if (!i) return;
+    editingId = id;
+    $("iName").value = i.name; $("iKind").value = i.type; $("iUnit").value = i.unit;
+    $("iCost").value = i.cost; $("iPrice").value = i.price || ""; $("iMin").value = i.min;
+    $("iKind").disabled = true; $("iUnit").disabled = true;
+    $("itemTitle").textContent = "Edit item";
+    $("itemSubmit").textContent = "Save changes";
+    $("itemCancel").hidden = false;
+    $("itemForm").scrollIntoView({ block: "center" });
+    $("iName").focus({ preventScroll: true });
+  }
+
+  function stopEdit() {
+    editingId = null;
+    $("itemForm").reset();
+    $("iKind").disabled = false; $("iUnit").disabled = false;
+    $("itemTitle").textContent = "Add an item";
+    $("itemSubmit").textContent = "Add item";
+    $("itemCancel").hidden = true;
+  }
+  $("itemCancel").onclick = stopEdit;
+
+  // ADD or SAVE an item
+  $("itemForm").onsubmit = (e) => {
+    e.preventDefault();
+    const name = $("iName").value.trim();
+    const cost = parseFloat($("iCost").value);
+    if (!name || !(cost >= 0)) return;
+    if (editingId) {
+      const old = byId(editingId);
+      // copy the old item, then overwrite only the fields you can edit
+      if (old) addDoc({ ...old, name: name, cost: cost,
+        price: parseFloat($("iPrice").value) || 0, min: parseInt($("iMin").value, 10) || 0 });
+      stopEdit();
+      return;
+    }
+    addDoc({
+      id: "item_" + Date.now(), kind: "item", name: name, type: $("iKind").value,
+      unit: $("iUnit").value.trim() || "pcs", cost: cost,
+      price: parseFloat($("iPrice").value) || 0, min: parseInt($("iMin").value, 10) || 0
+    });
+    $("iName").value = ""; $("iCost").value = ""; $("iPrice").value = "";
+  };
+
+  // ORDERS: one movement can hold several items. Lines saved together share the start of their id.
+  let cart = []; // lines waiting to be saved: { itemId, qty, price }
+
+  // Read the item boxes. Returns one line, or null with a message.
+  function readLine() {
+    const itemId = $("mItem").value, type = $("mType").value, qty = parseInt($("mQty").value, 10), price = parseFloat($("mPrice").value);
+    const fail = (text) => { $("msg").textContent = text; return null; };
+    if (!byId(itemId)) return fail("Add an item first.");
+    if (!(qty > 0)) return fail("Enter a quantity.");
+    if (type === "sale" && !(price >= 0)) return fail("Enter the selling price.");
+    const inCart = cart.filter(l => l.itemId === itemId).reduce((sum, l) => sum + l.qty, 0);
+    if (type !== "purchase" && qty + inCart > stockOf(itemId)) return fail("Not enough stock. You only have " + stockOf(itemId) + ".");
+    $("msg").textContent = "";
+    return { itemId, qty, price };
+  }
+
+  function renderCart() {
+    const ul = $("cart"), sale = $("mType").value === "sale";
+    ul.innerHTML = "";
+    cart.forEach((l, n) => {
+      const li = document.createElement("li");
+      li.innerHTML = '<span class="info"></span><button type="button" class="del" aria-label="Remove line">✕</button>';
+      li.querySelector(".info").textContent = byId(l.itemId)?.name + " × " + l.qty + (sale ? " = " + money(l.qty * l.price) : "");
+      li.querySelector("button").onclick = () => { cart.splice(n, 1); renderCart(); };
+      ul.append(li);
+    });
+    if (cart.length && sale) {
+      const li = document.createElement("li");
+      li.innerHTML = '<b class="info"></b>';
+      li.firstChild.textContent = "Order total: " + money(cart.reduce((sum, l) => sum + l.qty * l.price, 0));
+      ul.append(li);
+    }
+    $("mType").disabled = cart.length > 0; // one order has one movement type
+  }
+
+  $("mAdd").onclick = () => {
+    const line = readLine();
+    if (!line) return;
+    cart.push(line);
+    $("mQty").value = "";
+    renderCart();
+  };
+
+  $("moveForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const type = $("mType").value, lines = [...cart];
+    // include what is typed in the boxes, if anything
+    if ($("mQty").value || !lines.length) {
+      const line = readLine();
+      if (!line) return;
+      lines.push(line);
+    }
+    if (lines.some(l => !byId(l.itemId))) { $("msg").textContent = "An item in this order was deleted. Remove that line."; return; }
+    const customerId = type === "sale" ? $("mCustomer").value : "", paid = type !== "sale" || $("mPaid").value === "yes";
+    if (!paid && !customerId) { $("msg").textContent = "Choose a customer for a credit sale."; return; }
+
+    const stamp = Date.now();
+    const rows = lines.map((l, n) => {
+      const row = { id: "move_" + stamp + "_" + n, item_id: l.itemId, type, qty: l.qty, date: $("mDate").value, note: $("mNote").value.trim() };
+      if (type === "sale") { row.unit_price = l.price; row.unit_cost = byId(l.itemId).cost; }
+      if (type === "purchase") row.unit_cost = byId(l.itemId).cost;
+      if (customerId) row.customer_id = customerId;
+      if (!paid) row.paid = false;
+      return row;
+    });
+
+    $("mSave").disabled = true; // stops a double tap from saving twice
+    const { error } = await db.from("moves").upsert(rows); // all lines are saved, or none
+    $("mSave").disabled = false;
+    if (error) { $("msg").textContent = "Not saved: " + error.message; return; }
+    cart = [];
+    $("mQty").value = ""; $("mNote").value = ""; $("mCustomer").value = ""; $("mPaid").value = "yes";
+    renderCart();
+    await loadData();
+  };
+
+  // ADD an expense
+  $("expenseForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const amount = parseFloat($("eAmount").value);
+    if (!(amount > 0)) return;
+    const saved = await addDoc({ id: "expense_" + Date.now(), kind: "expense", category: $("eCategory").value,
+      amount: amount, date: $("eDate").value, note: $("eNote").value.trim() });
+    if (!saved) { $("eMsg").textContent = "Not saved. Check the message at the top of the page."; return; }
+    $("eAmount").value = ""; $("eNote").value = "";
+  };
+
+  $("rMonth").onchange = () => { if (!$("rMonth").value) $("rMonth").value = $("mDate").value.slice(0, 7); render(); };
+
+  // CUSTOMERS
+  const TEXT = {
+    follow: "أهلاً {name}، إزيك؟ حبيت أطمن إن الزيت عجبك، ولو محتاج تاني أنا موجود.",
+    pay: "أهلاً {name}، بفكرك بالمبلغ المتبقي {amount}. شكراً ليك.",
+    offer: "أهلاً {name}، عندنا عرض جديد على زيت الزيتون. تحب أبعتلك التفاصيل؟"
+  };
+  const texts = { ...TEXT }; // your edits are kept while the page is open
+  $("wText").value = texts.follow;
+  $("wText").oninput = () => { texts[$("wType").value] = $("wText").value; renderCustomers(); };
+  $("wType").onchange = () => { $("wText").value = texts[$("wType").value]; renderCustomers(); };
+  $("cSearch").oninput = $("cFilter").onchange = () => renderCustomers();
+
+  // 01012345678 (or with Arabic digits) becomes 201012345678
+  function waNumber(phone) {
+    let n = phone.replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/\D/g, "").replace(/^00/, "");
+    return n.startsWith("01") ? "2" + n : n;
+  }
+
+  function statsOf(id) {
+    const sales = moves().filter(m => m.type === "sale" && m.customer_id === id);
+    return {
+      total: sales.reduce((sum, m) => sum + m.qty * (m.unit_price || 0), 0),
+      owed: sales.filter(m => !m.paid).reduce((sum, m) => sum + m.qty * (m.unit_price || 0), 0),
+      last: sales.map(m => m.date).sort().pop() || null,
+      unpaid: sales.filter(m => !m.paid)
+    };
+  }
+
+  function renderCustomers() {
+    const q = $("cSearch").value.trim().toLowerCase(), filter = $("cFilter").value, type = $("wType").value;
+    let list = customers().map(c => ({ ...c, ...statsOf(c.id) }))
+      .filter(c => (c.name + " " + c.phone + " " + (c.area || "")).toLowerCase().includes(q));
+    if (filter === "owes") list = list.filter(c => c.owed > 0);
+    if (filter === "quiet") list = list.filter(c => c.last && Date.now() - Date.parse(c.last) > 45 * 86400000);
+    if (filter === "best") list.sort((a, b) => b.total - a.total);
+
+    const ul = $("cList");
+    ul.innerHTML = list.length ? "" : '<li class="empty">No customers to show.</li>';
+    list.forEach(c => {
+      const li = document.createElement("li");
+      li.innerHTML = '<div class="info"><b></b><small></small></div>';
+      li.querySelector("b").textContent = c.name;
+      li.querySelector("small").textContent = [c.phone, c.area, c.note,
+        c.last ? "last bought " + c.last : "no purchases yet", "total " + money(c.total),
+        c.owed > 0 ? "owes " + money(c.owed) : ""].filter(Boolean).join(" · ");
+      const button = (label, action, css = "edit") => {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = css; b.textContent = label; b.onclick = action;
+        li.append(b);
+        return b;
+      };
+      const wa = button("WhatsApp", () => {
+        const text = $("wText").value.replaceAll("{name}", c.name).replaceAll("{amount}", money(c.owed));
+        window.open("https://wa.me/" + waNumber(c.phone) + "?text=" + encodeURIComponent(text), "_blank", "noopener");
+      });
+      // offers only for customers who agreed, reminders only for customers who owe
+      wa.disabled = (type === "offer" && !c.consent) || (type === "pay" && !(c.owed > 0));
+      if (wa.disabled) wa.style.opacity = 0.4;
+      if (c.owed > 0) button("Mark paid", async () => {
+        if (!confirm(c.name + " paid " + money(c.owed) + "?")) return;
+        for (const m of c.unpaid) await addDoc({ ...m, paid: true });
+      });
+      button("Edit", () => editCustomer(c.id));
+      button("✕", () => {
+        if (moves().some(m => m.customer_id === c.id)) { $("cMsg").textContent = "Can't delete \"" + c.name + "\": they have sales."; return; }
+        if (editingCustomer === c.id) stopCustomerEdit();
+        removeDoc(c.id);
+      }, "del").setAttribute("aria-label", "Delete customer");
+      ul.append(li);
+    });
+  }
+
+  let editingCustomer = null;
+  function editCustomer(id) {
+    const c = customers().find(x => x.id === id);
+    editingCustomer = id;
+    $("cName").value = c.name; $("cPhone").value = c.phone; $("cArea").value = c.area || "";
+    $("cNote").value = c.note || ""; $("cConsent").value = c.consent ? "yes" : "no";
+    $("customerTitle").textContent = "Edit customer";
+    $("customerSubmit").textContent = "Save changes";
+    $("customerCancel").hidden = false;
+    $("customerForm").scrollIntoView({ block: "center" });
+  }
+  function stopCustomerEdit() {
+    editingCustomer = null;
+    $("customerForm").reset();
+    $("customerTitle").textContent = "Add a customer";
+    $("customerSubmit").textContent = "Add customer";
+    $("customerCancel").hidden = true;
+  }
+  $("customerCancel").onclick = stopCustomerEdit;
+  $("customerForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $("cName").value.trim(), phone = $("cPhone").value.trim();
+    if (!name || !phone) return;
+    const saved = await addDoc({ id: editingCustomer || "cust_" + Date.now(), kind: "customer", name: name, phone: phone,
+      area: $("cArea").value.trim(), note: $("cNote").value.trim(), consent: $("cConsent").value === "yes" });
+    if (!saved) { $("cMsg").textContent = "Not saved. Check the message at the top of the page."; return; }
+    $("cMsg").textContent = "";
+    stopCustomerEdit();
+  };
+
+  // START
+  $("mDate").value = $("eDate").value = new Date().toISOString().slice(0, 10);
+  $("rMonth").value = $("mDate").value.slice(0, 7);
+  start();
+</script>
+</body>
+</html>
