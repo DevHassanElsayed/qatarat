@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <title>Olive Oil Inventory</title>
-<meta name="claude:search" content="A small inventory manager for a home-based olive oil business. Add products and packaging supplies, record purchases, sales and damaged stock, and see current stock, stock value and low-stock warnings. Data is saved to a private database tied to the account. Similar to a simple stock or warehouse tracker, with light and dark modes.">
+<meta name="claude:search" content="A small inventory manager for a home-based olive oil business. Add products and packaging supplies, record purchases, sales, damaged stock and business expenses, and see net profit, current stock, stock value and low-stock warnings. Data is saved to a private database tied to the account. Similar to a simple stock or warehouse tracker, with light and dark modes.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -96,6 +96,8 @@
     <div class="card"><small>Stock value (at cost)</small><strong id="tValue">0</strong></div>
     <div class="card"><small>Low stock</small><strong id="tLow">0</strong></div>
     <div class="card"><small>Profit from sales</small><strong id="tProfit">0</strong></div>
+    <div class="card"><small>Expenses</small><strong id="tExpenses">0</strong></div>
+    <div class="card"><small>Net profit</small><strong id="tNet">0</strong></div>
   </div>
 
   <div class="card">
@@ -134,6 +136,28 @@
     <p class="msg wide" id="msg"></p>
   </form>
 
+  <form class="card" id="expenseForm">
+    <div class="wide"><h2>Add an expense</h2></div>
+    <select id="eCategory" aria-label="Expense category">
+      <option>Shipping / delivery</option>
+      <option>Marketing</option>
+      <option>Transport</option>
+      <option>Rent / utilities</option>
+      <option>Fees</option>
+      <option>Other</option>
+    </select>
+    <input type="number" id="eAmount" placeholder="Amount" min="0.01" step="0.01" aria-label="Amount" required>
+    <input type="date" id="eDate" aria-label="Expense date" required>
+    <input type="text" id="eNote" placeholder="Note (optional)" aria-label="Expense note" autocomplete="off">
+    <button class="add wide" type="submit">Save expense</button>
+    <p class="msg wide" id="eMsg"></p>
+  </form>
+
+  <div class="card">
+    <h2>Expenses</h2>
+    <ul id="expenses"></ul>
+  </div>
+
   <div class="card">
     <h2>Movement history</h2>
     <ul id="moves"></ul>
@@ -153,6 +177,7 @@
   let docs = [];
   const items = () => docs.filter(d => d.kind === "item");
   const moves = () => docs.filter(d => d.kind === "move");
+  const expenses = () => docs.filter(d => d.kind === "expense");
   const byId = (id) => items().find(i => i.id === id);
 
   // Current stock = everything bought minus everything sold or lost.
@@ -164,7 +189,7 @@
   }
   function money(n) { return CURRENCY + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
-  // STORAGE: Supabase (two tables: items and moves)
+  // STORAGE: Supabase (three tables: items, moves and expenses)
   // These two values are safe to keep in the code. Your data is protected by login + Row Level Security.
   const db = window.supabase.createClient(
     "https://hqwuswoliifzdgudourg.supabase.co",
@@ -176,7 +201,10 @@
     const a = await db.from("items").select("*").order("id");
     const b = await db.from("moves").select("*").order("id");
     if (a.error || b.error) { $("status").textContent = "Could not load: " + (a.error || b.error).message; return; }
+    const c = await db.from("expenses").select("*").order("id");
+    $("eMsg").textContent = c.error ? "Could not load expenses: " + c.error.message : "";
     docs = [
+      ...(c.data || []).map(r => ({ id: r.id, kind: "expense", category: r.category, amount: Number(r.amount), date: r.date, note: r.note })),
       ...a.data.map(r => ({ id: r.id, kind: "item", name: r.name, type: r.type, unit: r.unit, cost: Number(r.cost), price: Number(r.price), min: r.min })),
       ...b.data.map(r => ({ id: r.id, kind: "move", itemId: r.item_id, type: r.type, qty: r.qty, date: r.date, note: r.note,
         unit_price: r.unit_price === null ? null : Number(r.unit_price), unit_cost: r.unit_cost === null ? null : Number(r.unit_cost) }))
@@ -190,11 +218,12 @@
     const { kind, itemId, ...row } = obj;
     if (kind === "move") row.item_id = itemId; // the database column is called item_id
     const { error } = await db.from(kind + "s").upsert(row);
-    if (error) { $("status").textContent = "Could not save: " + error.message; return; }
+    if (error) { $("status").textContent = "Could not save: " + error.message; return false; }
     await loadData();
+    return true;
   }
   async function removeDoc(id) {
-    const table = id.startsWith("item_") ? "items" : "moves";
+    const table = id.startsWith("item_") ? "items" : id.startsWith("expense_") ? "expenses" : "moves";
     const { error } = await db.from(table).delete().eq("id", id);
     if (error) { $("status").textContent = "Could not delete: " + error.message; return; }
     await loadData();
@@ -249,6 +278,28 @@
     const profit = moves().filter(hasPrices).reduce((sum, m) => sum + profitOf(m), 0);
     $("tProfit").textContent = money(profit);
     $("tProfit").className = profit < 0 ? "low" : "";
+
+    // Expenses and net profit
+    const spent = expenses().reduce((sum, x) => sum + x.amount, 0);
+    $("tExpenses").textContent = money(spent);
+    $("tNet").textContent = money(profit - spent);
+    $("tNet").className = profit - spent < 0 ? "low" : "";
+
+    const eu = $("expenses");
+    eu.innerHTML = "";
+    if (!expenses().length) eu.innerHTML = '<li class="empty">No expenses yet. Add your first one above.</li>';
+    expenses().sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id)).forEach(x => {
+      const li = document.createElement("li");
+      li.innerHTML = '<div class="info"><b></b><small></small></div><span class="qty minus"></span>';
+      li.querySelector("b").textContent = x.category;
+      li.querySelector("small").textContent = x.date + (x.note ? " · " + x.note : "");
+      li.querySelector(".qty").textContent = money(x.amount);
+      const del = document.createElement("button");
+      del.className = "del"; del.textContent = "✕"; del.setAttribute("aria-label", "Delete expense");
+      del.onclick = () => removeDoc(x.id);
+      li.append(del);
+      eu.append(li);
+    });
 
     // Stock list
     const ul = $("items");
@@ -379,8 +430,19 @@
     $("mQty").value = ""; $("mNote").value = "";
   };
 
+  // ADD an expense
+  $("expenseForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const amount = parseFloat($("eAmount").value);
+    if (!(amount > 0)) return;
+    const saved = await addDoc({ id: "expense_" + Date.now(), kind: "expense", category: $("eCategory").value,
+      amount: amount, date: $("eDate").value, note: $("eNote").value.trim() });
+    if (!saved) { $("eMsg").textContent = "Not saved. Check the message at the top of the page."; return; }
+    $("eAmount").value = ""; $("eNote").value = "";
+  };
+
   // START
-  $("mDate").value = new Date().toISOString().slice(0, 10);
+  $("mDate").value = $("eDate").value = new Date().toISOString().slice(0, 10);
   start();
 </script>
 </body>
