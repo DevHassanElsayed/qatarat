@@ -372,7 +372,7 @@ $("fIg").href=CONFIG.instagram;
 if(CONFIG.facebook)$("fFb").href=CONFIG.facebook;else $("fFb").hidden=true;
 $("infoPay").textContent=CONFIG.payment||"انستا باي او محفظة على رقم 01101798057";
 $("infoTime").textContent=CONFIG.deliveryTime||"خلال 48 ساعة من تأكيد الاوردر";
-$("infoShip").textContent=CONFIG.shippingFee!=null?(CONFIG.shippingFee+" جنيه"+(CONFIG.freeShippingFrom?" · مجاني من "+fmt(CONFIG.freeShippingFrom):"")):"حسب المنطقة، "+LATER;
+$("infoShip").textContent=CONFIG.shippingFee!=null?(CONFIG.shippingFee+" جنيه"+(CONFIG.freeShippingFrom?" · مجاني من "+fmt(CONFIG.freeShippingFrom):"")):"من 50 الى150 حسب المنطقة"+LATER;
 $("infoReturn").textContent=CONFIG.returns||"لو في أي مشكلة في الطلب كلمنا على الواتساب";
 
 function render(){
