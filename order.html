@@ -370,7 +370,7 @@ document.querySelectorAll(".wa-link").forEach(a=>a.href=waUrl);
 $("waNum").textContent="0"+CONFIG.whatsapp.replace(/^20/,"");
 $("fIg").href=CONFIG.instagram;
 if(CONFIG.facebook)$("fFb").href=CONFIG.facebook;else $("fFb").hidden=true;
-$("infoPay").textContent=CONFIG.payment||"انستا باي او محفظة من خلال الرابط https://ipn.eg/S/alhassan.elsayed/instapay/0x3Fol او على رقم 01101798057";
+$("infoPay").textContent=CONFIG.payment||"انستا باي او محفظة على رقم 01101798057";
 $("infoTime").textContent=CONFIG.deliveryTime||"خلال 48 ساعة من تأكيد الاوردر";
 $("infoShip").textContent=CONFIG.shippingFee!=null?(CONFIG.shippingFee+" جنيه"+(CONFIG.freeShippingFrom?" · مجاني من "+fmt(CONFIG.freeShippingFrom):"")):"حسب المنطقة، "+LATER;
 $("infoReturn").textContent=CONFIG.returns||"لو في أي مشكلة في الطلب كلمنا على الواتساب";
